@@ -25,9 +25,6 @@ from shapely.geometry import mapping, shape
 from shapely.ops import unary_union
 
 
-# =========================
-# Design System (공공·지자체 대시보드용: 차분한 블루·그레이 톤)
-# =========================
 COLORS = {
     "page_bg": "#F0F3F8",
     "panel_bg": "#FFFFFF",
@@ -379,7 +376,7 @@ def apply_weighted_scatter_axis_scores(
 ) -> pd.DataFrame:
     """
     burden_z, good_price_z, transport_z, culture_z, variety_z 열이 있어야 합니다.
-    히트맵과 동일: 가성비 축=housing·welfare, 인프라 축=transport·culture·welfare(품목).
+    히트맵과 동일: 비용 축=housing·welfare, 인프라 축=transport·culture·welfare(품목).
     """
     out = out.copy()
     burden_z = out["burden_z"]
@@ -462,7 +459,7 @@ def build_value_infra_scatter_frame(
 ) -> pd.DataFrame:
     """
     Z는 자치구 전역 동일 (ddof로 표준편차 정의 선택).
-    scatter_use_weights=False: 가성비 = ((-burden_z)+good_price_z)/2, 인프라 = (tz+cz+vz)/3
+    scatter_use_weights=False: 비용 = ((-burden_z)+good_price_z)/2, 인프라 = (tz+cz+vz)/3
     scatter_use_weights=True: 축별 가중 평균(선택 항목·슬라이더). 가중치 합 0이면 균등 공식으로 폴백.
     """
     diversity = load_gu_product_diversity(base_dir)
@@ -513,7 +510,7 @@ def plot_value_infra_scatter(scatter_df: pd.DataFrame) -> go.Figure:
             ),
             hovertemplate=(
                 "<b>%{text}</b><br>"
-                "가성비 점수: %{x:.3f}<br>"
+                "비용 점수: %{x:.3f}<br>"
                 "인프라 점수: %{y:.3f}<extra></extra>"
             ),
         )
@@ -528,32 +525,32 @@ def plot_value_infra_scatter(scatter_df: pd.DataFrame) -> go.Figure:
         y=0.96,
         xanchor="right",
         yanchor="top",
-        text="가성비·인프라 모두 우수",
+        text="비용·인프라 모두 우수",
         showarrow=False,
         font=dict(size=12, color="#16A34A"),
     )
     fig.add_annotation(
         xref="paper", yref="paper", x=0.02, y=0.96, xanchor="left", yanchor="top",
-        text="인프라 우수 · 가성비 상대 열위", showarrow=False, font=dict(size=12, color="#EA580C"),
+        text="인프라 우수 · 비용 상대 열위", showarrow=False, font=dict(size=12, color="#EA580C"),
     )
     fig.add_annotation(
         xref="paper", yref="paper", x=0.02, y=0.06, xanchor="left", yanchor="bottom",
-        text="가성비·인프라 상대 열위", showarrow=False, font=dict(size=12, color="#64748B"),
+        text="비용·인프라 상대 열위", showarrow=False, font=dict(size=12, color="#64748B"),
     )
     fig.add_annotation(
         xref="paper", yref="paper", x=0.98, y=0.06, xanchor="right", yanchor="bottom",
-        text="가성비 우수 · 인프라 상대 열위", showarrow=False, font=dict(size=12, color="#2563EB"),
+        text="비용 우수 · 인프라 상대 열위", showarrow=False, font=dict(size=12, color="#2563EB"),
     )
 
     fig.update_layout(
         title=dict(
-            text="<b>가성비 vs 인프라 산점도</b>",
+            text="<b>비용 vs 인프라 산점도</b>",
             x=0.5,
             xanchor="center",
             font=dict(size=24, color=COLORS["text_main"], family="Malgun Gothic, Noto Sans KR, sans-serif"),
         ),
         xaxis=dict(
-            title=dict(text="가성비 점수 (affordability_score)", font=dict(size=13)),
+            title=dict(text="비용 점수 (affordability_score)", font=dict(size=13)),
             range=[-xr, xr],
             zeroline=False,
             gridcolor="rgba(21,34,56,0.09)",
@@ -619,7 +616,7 @@ def render_expander_scatter_calculations() -> None:
     use_w = SCATTER_USE_WEIGHTS
     common_footer = """
             ##### 사분면·색
-            - 가성비·인프라 점수가 각각 **0 이상 / 미만**인 네 구역입니다.
+            - 비용·인프라 점수가 각각 **0 이상 / 미만**인 네 구역입니다.
             - 우상단(녹)·좌상단(주황)·좌하단(회)·우하단(파랑).
 
             ##### 참고
@@ -628,20 +625,20 @@ def render_expander_scatter_calculations() -> None:
     if use_w:
         body = """
             ##### 축 점수와 가중치
-            히트맵과 같이 사이드바 **반영 항목·가중치**로 가성비·인프라 두 축을 만듭니다.
+            히트맵과 같이 사이드바 **반영 항목·가중치**로 비용·인프라 두 축을 만듭니다.
 
             **burden_z**, **good_price_z**, **transport_z** 등은 구마다 단위가 달라서, 서울시 자치구 전체를 기준으로 맞춘 상대 점수(Z)입니다.
 
-            - **가성비 축**: 선택 항목 중 **주거** → `(-burden_z) × 가중치`, **복지** → `good_price_z × 가중치` 를 더한 뒤, 위 두 항목 가중치 **합**으로 나눕니다.
+            - **비용 축**: 선택 항목 중 **주거** → `(-burden_z) × 가중치`, **복지** → `good_price_z × 가중치` 를 더한 뒤, 위 두 항목 가중치 **합**으로 나눕니다.
             - **인프라 축**: **교통** → `transport_z`, **문화** → `culture_z`, **복지** → `variety_z` 에 각각 대응하는 가중치를 곱해 더하고, 세 항목 중 **선택된 것만** 가중치 합으로 나눕니다.
-            - 해당 축에 쓸 선택 항목이 없거나 가중치 합이 0이면 **균등 폴백**: 가성비 `= ((-burden_z)+good_price_z)/2`, 인프라 `=(transport_z+culture_z+variety_z)/3`.
+            - 해당 축에 쓸 선택 항목이 없거나 가중치 합이 0이면 **균등 폴백**: 비용 `= ((-burden_z)+good_price_z)/2`, 인프라 `=(transport_z+culture_z+variety_z)/3`.
             """
     else:
         body = """
             ##### 축 점수 (균등)
             가중치 없이 두 축만 씁니다. 주거·복지·교통·문화 관련 지표는 자치구 전체를 기준으로 맞춘 상대 점수(Z)입니다.
 
-            - 가성비 `= ((-burden_z)+good_price_z)/2`
+            - 비용 `= ((-burden_z)+good_price_z)/2`
             - 인프라 `=(transport_z+culture_z+variety_z)/3`
             """
     with st.expander("산점도 계산 방식", expanded=False):
@@ -1823,7 +1820,7 @@ def main() -> None:
         unsafe_allow_html=True,
     )
     tab_heatmap, tab_scatter, tab_portal = st.tabs(
-        ["히트맵 · 순위", "가성비 vs 인프라 산점도", "공공데이터 바로가기"]
+        ["히트맵 · 순위", "비용 vs 인프라 산점도", "공공데이터 바로가기"]
     )
 
     with tab_heatmap:
