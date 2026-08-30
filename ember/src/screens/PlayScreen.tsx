@@ -4,6 +4,7 @@ import MapView from 'react-native-maps';
 import * as Haptics from 'expo-haptics';
 import { GameMap } from '../components/GameMap';
 import { Hud } from '../components/Hud';
+import { LevelUpModal } from '../components/LevelUpModal';
 import { useGameEngine } from '../hooks/useGameEngine';
 import { colors } from '../theme';
 import type { GameState } from '../game/types';
@@ -15,17 +16,10 @@ type Props = {
 
 export function PlayScreen({ seedMode, onEnded }: Props) {
   const mapRef = useRef<MapView>(null);
-  const {
-    state,
-    follow,
-    setFollow,
-    nearestM,
-    start,
-    setSeedTarget,
-    flare,
-    blaze,
-  } = useGameEngine(seedMode);
+  const { state, follow, setFollow, start, setSeedTarget, choose } =
+    useGameEngine(seedMode);
   const endedRef = useRef(false);
+  const juiceRef = useRef(0);
 
   useEffect(() => {
     start().catch(() => undefined);
@@ -37,26 +31,47 @@ export function PlayScreen({ seedMode, onEnded }: Props) {
       {
         latitude: state.player.pos.lat,
         longitude: state.player.pos.lng,
-        latitudeDelta: 0.012,
-        longitudeDelta: 0.012,
+        latitudeDelta: 0.0065,
+        longitudeDelta: 0.0065,
       },
-      280,
+      180,
     );
   }, [follow, state?.player.pos.lat, state?.player.pos.lng]);
 
   useEffect(() => {
-    if (!state || state.status !== 'dead' || endedRef.current) return;
+    if (!state || state.juiceSeq === juiceRef.current) return;
+    juiceRef.current = state.juiceSeq;
+    const j = state.lastJuice;
+    if (!j) return;
+    if (j.type === 'kill') {
+      const style =
+        j.combo >= 8 || j.elite
+          ? Haptics.ImpactFeedbackStyle.Heavy
+          : Haptics.ImpactFeedbackStyle.Light;
+      Haptics.impactAsync(style).catch(() => undefined);
+    } else if (j.type === 'evo' || j.type === 'boss' || j.type === 'win') {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+        () => undefined,
+      );
+    } else if (j.type === 'level') {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
+    } else if (j.type === 'hit') {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(
+        () => undefined,
+      );
+    }
+  }, [state]);
+
+  useEffect(() => {
+    if (!state) return;
+    if (state.status !== 'dead' && state.status !== 'won') return;
+    if (endedRef.current) return;
     endedRef.current = true;
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
-      () => undefined,
-    );
-    const t = setTimeout(() => onEnded(state), 700);
+    const t = setTimeout(() => onEnded(state), 650);
     return () => clearTimeout(t);
   }, [state, onEnded]);
 
-  if (!state) {
-    return <View style={styles.boot} />;
-  }
+  if (!state) return <View style={styles.boot} />;
 
   return (
     <View style={styles.root}>
@@ -65,43 +80,20 @@ export function PlayScreen({ seedMode, onEnded }: Props) {
         state={state}
         onPan={() => setFollow(false)}
         onPressMap={setSeedTarget}
-        onShadePress={(id) => {
-          const ok = flare(id);
-          if (ok) {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(
-              () => undefined,
-            );
-          } else {
-            Haptics.notificationAsync(
-              Haptics.NotificationFeedbackType.Warning,
-            ).catch(() => undefined);
-          }
-        }}
       />
-      <Hud
-        state={state}
-        nearestM={nearestM}
-        onBlaze={() => {
-          const ok = blaze();
-          if (ok) {
-            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
-              () => undefined,
-            );
-          }
-        }}
-        onRecenter={() => setFollow(true)}
-      />
+      <Hud state={state} onRecenter={() => setFollow(true)} />
+      {state.status === 'levelup' ? (
+        <LevelUpModal
+          cards={state.cards}
+          level={state.level}
+          onPick={choose}
+        />
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: colors.bg,
-  },
-  boot: {
-    flex: 1,
-    backgroundColor: colors.bg,
-  },
+  root: { flex: 1, backgroundColor: colors.bg },
+  boot: { flex: 1, backgroundColor: colors.bg },
 });

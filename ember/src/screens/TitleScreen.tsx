@@ -5,43 +5,43 @@ type Props = {
   seedMode: boolean;
   onToggleSeed: () => void;
   onStart: () => void;
+  bestKills: string | null;
   bestTime: string | null;
-  bestDistance: string | null;
 };
 
 export function TitleScreen({
   seedMode,
   onToggleSeed,
   onStart,
+  bestKills,
   bestTime,
-  bestDistance,
 }: Props) {
   return (
     <View style={styles.root}>
-      <View style={styles.glow} />
-      <Text style={styles.kicker}>GPS NIGHT RUN</Text>
-      <Text style={styles.title}>불씨</Text>
-      <Text style={styles.english}>EMBER</Text>
+      <View style={styles.glowA} />
+      <View style={styles.glowB} />
+      <Text style={styles.kicker}>GPS HOARD SURVIVOR</Text>
+      <Text style={styles.title}>펄스런</Text>
+      <Text style={styles.en}>PULSE RUN</Text>
       <Text style={styles.tag}>
-        달리면 빛이 커진다.{'\n'}멈추면 어둠이 그늘을 밀어 넣는다.
+        달리면 무기가 쏟아진다.{'\n'}멈추면 적이 밀려온다.
       </Text>
 
       <View style={styles.rules}>
-        <Rule n="01" text="준비 시간이 끝나면 그늘이 빛 가장자리에 붙습니다." />
-        <Rule n="02" text="가로등과 기름으로 불을 키우고, 플레어 3발로 그늘을 밀어냅니다." />
-        <Rule n="03" text="달린 거리로 BLAZE를 충전하면 한순간에 밤을 태웁니다." />
+        <Rule n="01" text="자동 사격. 조준은 달린 방향, 공속은 속도." />
+        <Rule n="02" text="처치 → 오브 → 레벨업 3택1. 같은 무기 3스택이면 진화." />
+        <Rule n="03" text="15분 생존하면 클리어. 콤보가 터질수록 경험치가 미친다." />
       </View>
 
-      {bestTime ? (
+      {bestKills ? (
         <Text style={styles.best}>
-          BEST  {bestTime}  ·  {bestDistance}
+          BEST  {bestKills} KILLS  ·  {bestTime}
         </Text>
       ) : null}
 
       <Pressable onPress={onStart} style={styles.cta}>
         <Text style={styles.ctaText}>런 시작</Text>
       </Pressable>
-
       <Pressable onPress={onToggleSeed} style={styles.seedBtn}>
         <View style={[styles.dot, seedMode && styles.dotOn]} />
         <Text style={styles.seedText}>
@@ -65,93 +65,99 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.bg,
-    paddingHorizontal: 28,
-    paddingTop: 88,
+    paddingHorizontal: 26,
+    paddingTop: 84,
   },
-  glow: {
+  glowA: {
     position: 'absolute',
-    top: 40,
-    left: 40,
-    width: 220,
-    height: 220,
-    borderRadius: 110,
-    backgroundColor: colors.glow,
+    top: 30,
+    left: -20,
+    width: 240,
+    height: 240,
+    borderRadius: 120,
+    backgroundColor: 'rgba(255,61,138,0.22)',
+  },
+  glowB: {
+    position: 'absolute',
+    top: 90,
+    right: -40,
+    width: 200,
+    height: 200,
+    borderRadius: 100,
+    backgroundColor: 'rgba(61,240,255,0.16)',
   },
   kicker: {
-    color: colors.amber,
+    color: colors.cyan,
     letterSpacing: 3,
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 11,
+    fontWeight: '800',
   },
   title: {
     color: colors.ink,
-    fontSize: 64,
-    fontWeight: '800',
-    marginTop: 8,
+    fontSize: 60,
+    fontWeight: '900',
+    marginTop: 6,
     letterSpacing: -1,
   },
-  english: {
-    color: colors.amberDeep,
+  en: {
+    color: colors.magenta,
     fontSize: 16,
     letterSpacing: 8,
-    marginTop: -6,
-    fontWeight: '700',
+    fontWeight: '800',
+    marginTop: -4,
   },
   tag: {
     color: colors.ink,
     fontSize: 18,
     lineHeight: 28,
-    marginTop: 28,
-    fontWeight: '500',
+    marginTop: 24,
+    fontWeight: '600',
   },
   rules: {
-    marginTop: 36,
-    gap: 14,
+    marginTop: 32,
+    gap: 12,
   },
   rule: {
     flexDirection: 'row',
     gap: 12,
-    alignItems: 'flex-start',
   },
   ruleN: {
-    color: colors.amber,
-    fontSize: 12,
-    fontWeight: '800',
+    color: colors.gold,
+    fontWeight: '900',
     width: 28,
     paddingTop: 2,
   },
   ruleText: {
     color: colors.muted,
-    fontSize: 14,
-    lineHeight: 20,
     flex: 1,
+    lineHeight: 20,
+    fontSize: 14,
   },
   best: {
-    color: colors.teal,
+    color: colors.gold,
     marginTop: 28,
-    fontSize: 13,
-    letterSpacing: 0.6,
+    fontWeight: '800',
   },
   cta: {
     marginTop: 'auto',
-    backgroundColor: colors.amber,
+    backgroundColor: colors.magenta,
     borderRadius: 18,
     paddingVertical: 18,
     alignItems: 'center',
   },
   ctaText: {
-    color: '#1A1204',
+    color: colors.ink,
     fontSize: 18,
-    fontWeight: '800',
+    fontWeight: '900',
   },
   seedBtn: {
-    marginTop: 14,
-    marginBottom: 36,
+    marginTop: 12,
+    marginBottom: 32,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingVertical: 12,
+    paddingVertical: 10,
   },
   dot: {
     width: 10,
@@ -161,8 +167,8 @@ const styles = StyleSheet.create({
     borderColor: colors.muted,
   },
   dotOn: {
-    backgroundColor: colors.wick,
-    borderColor: colors.wick,
+    backgroundColor: colors.cyan,
+    borderColor: colors.cyan,
   },
   seedText: {
     color: colors.muted,

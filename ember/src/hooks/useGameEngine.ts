@@ -2,15 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Location from 'expo-location';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { SEOUL_CITY_HALL, SEED_RUN_MPS, SPEED_CAP_MPS, TICK_MS } from '../game/config';
-import {
-  createGame,
-  igniteBlaze,
-  nearestShadeMeters,
-  throwFlare,
-  tick,
-} from '../game/engine';
+import { createGame, pickUpgrade, tick } from '../game/engine';
 import { bearingDeg, haversineMeters, moveTowards } from '../game/geo';
-import type { GameState, LatLng } from '../game/types';
+import type { GameState, LatLng, UpgradeId } from '../game/types';
 
 type LocSample = {
   pos: LatLng;
@@ -26,7 +20,7 @@ export function useGameEngine(seedMode: boolean) {
   const stateRef = useRef<GameState | null>(null);
   const locRef = useRef<LocSample | null>(null);
   const targetRef = useRef<LatLng | null>(null);
-  const lastTickRef = useRef<number>(0);
+  const lastTickRef = useRef(0);
   const watchRef = useRef<Location.LocationSubscription | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -37,7 +31,7 @@ export function useGameEngine(seedMode: boolean) {
     }
     watchRef.current?.remove();
     watchRef.current = null;
-    deactivateKeepAwake('ember-run');
+    deactivateKeepAwake('pulse-run');
   }, []);
 
   const start = useCallback(async () => {
@@ -56,10 +50,7 @@ export function useGameEngine(seedMode: boolean) {
         const current = await Location.getCurrentPositionAsync({
           accuracy: Location.Accuracy.BestForNavigation,
         });
-        origin = {
-          lat: current.coords.latitude,
-          lng: current.coords.longitude,
-        };
+        origin = { lat: current.coords.latitude, lng: current.coords.longitude };
         locRef.current = {
           pos: origin,
           heading: current.coords.heading ?? 0,
@@ -69,14 +60,11 @@ export function useGameEngine(seedMode: boolean) {
         watchRef.current = await Location.watchPositionAsync(
           {
             accuracy: Location.Accuracy.BestForNavigation,
-            timeInterval: 400,
+            timeInterval: 350,
             distanceInterval: 1,
           },
           (loc) => {
-            const pos = {
-              lat: loc.coords.latitude,
-              lng: loc.coords.longitude,
-            };
+            const pos = { lat: loc.coords.latitude, lng: loc.coords.longitude };
             const prev = locRef.current;
             let speed = loc.coords.speed ?? -1;
             if (speed < 0 && prev) {
@@ -109,13 +97,14 @@ export function useGameEngine(seedMode: boolean) {
     targetRef.current = null;
     setState(game);
     setFollow(true);
-    await activateKeepAwakeAsync('ember-run');
+    await activateKeepAwakeAsync('pulse-run');
 
     intervalRef.current = setInterval(() => {
       const current = stateRef.current;
-      if (!current || current.status === 'dead') return;
+      if (!current) return;
+      if (current.status !== 'running') return;
       const tickNow = Date.now();
-      const dt = Math.min(0.22, (tickNow - lastTickRef.current) / 1000);
+      const dt = Math.min(0.12, (tickNow - lastTickRef.current) / 1000);
       lastTickRef.current = tickNow;
 
       let pos = current.player.pos;
@@ -125,10 +114,10 @@ export function useGameEngine(seedMode: boolean) {
       if (current.seedMode) {
         const target = targetRef.current;
         if (target) {
-          const next = moveTowards(pos, target, SEED_RUN_MPS * dt);
+          const nextPos = moveTowards(pos, target, SEED_RUN_MPS * dt);
           heading = bearingDeg(pos, target);
-          speedMps = haversineMeters(pos, next) < 0.2 ? 0 : SEED_RUN_MPS;
-          pos = next;
+          speedMps = haversineMeters(pos, nextPos) < 0.2 ? 0 : SEED_RUN_MPS;
+          pos = nextPos;
           if (haversineMeters(pos, target) < 2) {
             targetRef.current = null;
             speedMps = 0;
@@ -154,28 +143,18 @@ export function useGameEngine(seedMode: boolean) {
 
   const setSeedTarget = useCallback((pos: LatLng) => {
     if (!stateRef.current?.seedMode) return;
+    if (stateRef.current.status === 'levelup') return;
     targetRef.current = pos;
     setFollow(true);
   }, []);
 
-  const flare = useCallback((shadeId: number) => {
+  const choose = useCallback((id: UpgradeId) => {
     const current = stateRef.current;
-    if (!current) return false;
-    const next = throwFlare(current, shadeId);
-    if (next === current) return false;
+    if (!current) return;
+    const next = pickUpgrade(current, id);
     stateRef.current = next;
+    lastTickRef.current = Date.now();
     setState(next);
-    return true;
-  }, []);
-
-  const blaze = useCallback(() => {
-    const current = stateRef.current;
-    if (!current) return false;
-    const next = igniteBlaze(current);
-    if (next === current) return false;
-    stateRef.current = next;
-    setState(next);
-    return true;
   }, []);
 
   return {
@@ -183,10 +162,8 @@ export function useGameEngine(seedMode: boolean) {
     denied,
     follow,
     setFollow,
-    nearestM: state ? nearestShadeMeters(state) : null,
     start,
     setSeedTarget,
-    flare,
-    blaze,
+    choose,
   };
 }

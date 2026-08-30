@@ -1,21 +1,32 @@
 import type { RefObject } from 'react';
 import MapView, { Circle, Marker } from 'react-native-maps';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { colors } from '../theme';
+import { HALO_RADIUS_M, ORBIT_RADIUS_M } from '../game/config';
 import type { GameState, LatLng } from '../game/types';
-import { LAMP_RANGE_M } from '../game/config';
 
 type Props = {
   mapRef: RefObject<MapView | null>;
   state: GameState;
   onPan: () => void;
   onPressMap: (pos: LatLng) => void;
-  onShadePress: (id: number) => void;
 };
 
-export function GameMap({ mapRef, state, onPan, onPressMap, onShadePress }: Props) {
-  const { player, radiusM, shades, items, lamps } = state;
-  const nowMs = Date.now();
+function enemyColor(kind: GameState['enemies'][number]['kind']): string {
+  if (kind === 'boss') return colors.gold;
+  if (kind === 'elite') return colors.magenta;
+  if (kind === 'tank') return '#9B7CFF';
+  if (kind === 'runner') return colors.lime;
+  return colors.cyan;
+}
+
+export function GameMap({ mapRef, state, onPan, onPressMap }: Props) {
+  const { player, enemies, projectiles, orbs, bursts, floats, loadout } = state;
+  const orbitR = loadout.halo
+    ? HALO_RADIUS_M
+    : loadout.orbit > 0
+      ? ORBIT_RADIUS_M + loadout.orbit * 2
+      : 0;
 
   return (
     <MapView
@@ -24,8 +35,8 @@ export function GameMap({ mapRef, state, onPan, onPressMap, onShadePress }: Prop
       initialRegion={{
         latitude: player.pos.lat,
         longitude: player.pos.lng,
-        latitudeDelta: 0.012,
-        longitudeDelta: 0.012,
+        latitudeDelta: 0.0065,
+        longitudeDelta: 0.0065,
       }}
       mapType="mutedStandard"
       userInterfaceStyle="dark"
@@ -41,54 +52,77 @@ export function GameMap({ mapRef, state, onPan, onPressMap, onShadePress }: Prop
         });
       }}
     >
-      <Circle
-        center={{ latitude: player.pos.lat, longitude: player.pos.lng }}
-        radius={Math.max(12, radiusM)}
-        fillColor="rgba(245, 185, 66, 0.16)"
-        strokeColor="rgba(245, 185, 66, 0.85)"
-        strokeWidth={2}
-      />
+      {orbitR > 0 ? (
+        <Circle
+          center={{ latitude: player.pos.lat, longitude: player.pos.lng }}
+          radius={orbitR}
+          fillColor="rgba(255, 61, 138, 0.12)"
+          strokeColor="rgba(255, 61, 138, 0.85)"
+          strokeWidth={2}
+        />
+      ) : null}
 
-      {lamps.map((lamp) =>
-        lamp.liveUntilMs > nowMs ? (
-          <Circle
-            key={`lamp-${lamp.id}`}
-            center={{ latitude: lamp.pos.lat, longitude: lamp.pos.lng }}
-            radius={LAMP_RANGE_M}
-            fillColor="rgba(255, 224, 138, 0.18)"
-            strokeColor="rgba(255, 224, 138, 0.7)"
-            strokeWidth={1}
-          />
-        ) : null,
-      )}
+      {bursts.map((b) => (
+        <Circle
+          key={`b-${b.id}`}
+          center={{ latitude: b.pos.lat, longitude: b.pos.lng }}
+          radius={b.kind === 'boss' || b.kind === 'evo' ? 28 : 12}
+          fillColor={
+            b.kind === 'boss' || b.kind === 'evo'
+              ? 'rgba(255, 225, 74, 0.35)'
+              : 'rgba(61, 240, 255, 0.28)'
+          }
+          strokeColor="transparent"
+        />
+      ))}
 
-      {items.map((item) => (
+      {orbs.slice(-24).map((orb) => (
+        <Circle
+          key={`o-${orb.id}`}
+          center={{ latitude: orb.pos.lat, longitude: orb.pos.lng }}
+          radius={3}
+          fillColor={colors.gold}
+          strokeColor="transparent"
+        />
+      ))}
+
+      {projectiles.slice(-28).map((p) => (
+        <Circle
+          key={`p-${p.id}`}
+          center={{ latitude: p.pos.lat, longitude: p.pos.lng }}
+          radius={p.kind === 'rail' ? 6 : 3.5}
+          fillColor={p.kind === 'rail' ? colors.gold : colors.cyan}
+          strokeColor="transparent"
+        />
+      ))}
+
+      {enemies.map((e) => (
         <Marker
-          key={`item-${item.id}`}
-          coordinate={{ latitude: item.pos.lat, longitude: item.pos.lng }}
+          key={`e-${e.id}`}
+          coordinate={{ latitude: e.pos.lat, longitude: e.pos.lng }}
           anchor={{ x: 0.5, y: 0.5 }}
         >
-          {item.type === 'wick' ? (
-            <View style={styles.wick}>
-              <View style={styles.wickTop} />
-              <View style={styles.wickBottom} />
-            </View>
-          ) : (
-            <View style={styles.oil} />
-          )}
+          <View
+            style={[
+              styles.enemy,
+              {
+                backgroundColor: enemyColor(e.kind),
+                width: e.kind === 'boss' ? 26 : e.kind === 'elite' ? 20 : 14,
+                height: e.kind === 'boss' ? 26 : e.kind === 'elite' ? 20 : 14,
+                borderRadius: e.kind === 'boss' ? 6 : 10,
+              },
+            ]}
+          />
         </Marker>
       ))}
 
-      {shades.map((shade) => (
+      {floats.map((f) => (
         <Marker
-          key={`shade-${shade.id}`}
-          coordinate={{ latitude: shade.pos.lat, longitude: shade.pos.lng }}
-          anchor={{ x: 0.5, y: 0.5 }}
-          onPress={() => onShadePress(shade.id)}
+          key={`f-${f.id}`}
+          coordinate={{ latitude: f.pos.lat, longitude: f.pos.lng }}
+          anchor={{ x: 0.5, y: 1 }}
         >
-          <View style={styles.shade}>
-            <View style={styles.shadeCore} />
-          </View>
+          <Text style={styles.float}>{f.text}</Text>
         </Marker>
       ))}
 
@@ -122,56 +156,16 @@ const styles = StyleSheet.create({
     borderLeftColor: 'transparent',
     borderRightColor: 'transparent',
     borderBottomColor: colors.ink,
-    transform: [{ translateY: -2 }],
   },
-  shade: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: 'rgba(80, 40, 160, 0.55)',
-    borderWidth: 2,
-    borderColor: '#C9B8FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  shadeCore: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#1A0A28',
-  },
-  oil: {
-    width: 18,
-    height: 18,
-    backgroundColor: colors.oil,
-    transform: [{ rotate: '45deg' }],
+  enemy: {
     borderWidth: 1,
-    borderColor: colors.lamp,
+    borderColor: '#05060C',
   },
-  wick: {
-    width: 22,
-    height: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  wickTop: {
-    width: 0,
-    height: 0,
-    borderLeftWidth: 8,
-    borderRightWidth: 8,
-    borderTopWidth: 9,
-    borderLeftColor: 'transparent',
-    borderRightColor: 'transparent',
-    borderTopColor: colors.wick,
-  },
-  wickBottom: {
-    width: 0,
-    height: 0,
-    borderLeftWidth: 8,
-    borderRightWidth: 8,
-    borderBottomWidth: 9,
-    borderLeftColor: 'transparent',
-    borderRightColor: 'transparent',
-    borderBottomColor: colors.wick,
+  float: {
+    color: colors.gold,
+    fontWeight: '900',
+    fontSize: 13,
+    textShadowColor: '#000',
+    textShadowRadius: 4,
   },
 });

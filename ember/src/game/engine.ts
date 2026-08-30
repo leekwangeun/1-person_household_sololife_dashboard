@@ -1,75 +1,78 @@
 import {
-  BLAZE_DISTANCE_M,
-  BLAZE_KNOCKBACK_M,
-  BLAZE_RADIUS_M,
-  CATCH_LIGHT_M,
-  CATCH_M,
-  DEATH_RADIUS_M,
-  EXTRA_SHADE_EVERY_MS,
-  FLARE_KNOCKBACK_M,
-  FLARE_LIGHT_M,
-  FLARE_START,
+  BASE_HP,
+  BASE_SPAWN_PER_S,
+  BOSS_AT_MS,
+  BOSS_HP,
+  COMBO_WINDOW_MS,
+  COMBO_XP,
+  CONTACT_M,
+  DESPAWN_M,
+  ELITE_EVERY_MS,
+  ELITE_HP,
+  FODDER_HP,
   GPS_JUMP_M,
-  GROW_RATE,
-  ITEM_SPAWN_MAX_M,
-  ITEM_SPAWN_MIN_M,
-  LAMP_FEED,
-  LAMP_LIFE_MS,
-  LAMP_RANGE_M,
+  HALO_DMG,
+  HALO_RADIUS_M,
+  HIT_IFRAME_MS,
+  MAGNET_BASE_M,
+  MAGNET_PER_RANK,
+  MAGNET_RUN_BONUS_M,
+  MAX_BURSTS,
   MAX_DT,
-  MAX_RADIUS_M,
-  OIL_BOOST_M,
-  PICKUP_M,
-  RUN_FEED_SPEED,
-  SHADE_BURN_FACTOR,
-  SHADE_EXTRA_M,
-  SHADE_MAX,
-  SHADE_PUSH_EXTRA_M,
-  SHADE_SPEED_MPS,
-  SHADE_START_COUNT,
+  MAX_ENEMIES,
+  MAX_FLOATS,
+  MAX_ORBS,
+  MAX_PROJECTILES,
+  NOVA_CD,
+  NOVA_DMG,
+  NOVA_RADIUS_M,
+  ORB_SPEED,
+  ORBIT_DMG,
+  ORBIT_RADIUS_M,
+  PULSE_CD,
+  PULSE_DMG,
+  PULSE_LIFE_MS,
+  PULSE_RANGE_M,
+  PULSE_SPEED,
+  RAIL_CD,
+  RAIL_DMG,
+  RAIL_LIFE_MS,
+  RAIL_PIERCE,
+  RAIL_SPEED,
+  RUN_MS,
+  RUN_SPEED,
+  RUNNER_HP,
+  SPAWN_MAX_M,
+  SPAWN_MIN_M,
   SPEED_CAP_MPS,
-  START_RADIUS_M,
-  STILL_DECAY,
-  WALK_DECAY,
+  SUPERNOVA_DMG,
+  SUPERNOVA_RADIUS_M,
+  TANK_HP,
   WALK_SPEED,
-  WARMUP_GPS_MS,
-  WARMUP_SEED_MS,
-  WICK_LOCK_MS,
+  XP_LEVEL_BASE,
+  XP_LEVEL_GROWTH,
 } from './config';
-import { bearingDeg, destination, haversineMeters } from './geo';
+import { bearingDeg, destination, haversineMeters, moveTowards } from './geo';
 import type {
+  Burst,
+  Enemy,
+  EnemyKind,
+  FloatText,
   GameState,
-  ItemType,
-  Lamp,
+  JuiceEvent,
   LatLng,
+  Orb,
   Player,
-  Shade,
+  Projectile,
   TickInput,
-  WorldItem,
 } from './types';
+import { applyUpgrade, EMPTY_LOADOUT, rollCards } from './upgrades';
+import type { UpgradeId } from './types';
 
 export type Rng = () => number;
 
-export type CreateGameOpts = {
-  origin: LatLng;
-  nowMs: number;
-  seedMode: boolean;
-  rng?: Rng;
-};
-
 function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
-}
-
-function spawnAround(
-  origin: LatLng,
-  rng: Rng,
-  minM: number,
-  maxM: number,
-): LatLng {
-  const bearing = rng() * 360;
-  const dist = minM + rng() * (maxM - minM);
-  return destination(origin, bearing, dist);
 }
 
 function takeId(state: GameState): number {
@@ -78,297 +81,503 @@ function takeId(state: GameState): number {
   return id;
 }
 
-function makeItem(state: GameState, rng: Rng, type: ItemType): WorldItem {
-  return {
+function fireRate(state: GameState): number {
+  const haste = 1 + state.loadout.haste * 0.16;
+  const run = state.player.speedMps >= RUN_SPEED ? 1.35 : state.player.speedMps >= WALK_SPEED ? 1.08 : 0.72;
+  return haste * run;
+}
+
+function armorMul(state: GameState): number {
+  return 1 / (1 + state.loadout.armor * 0.18);
+}
+
+function xpMul(state: GameState): number {
+  const greed = 1 + state.loadout.greed * 0.2;
+  const combo = 1 + Math.max(0, state.combo - 1) * COMBO_XP;
+  return greed * combo;
+}
+
+function magnetM(state: GameState): number {
+  const run = state.player.speedMps >= RUN_SPEED ? MAGNET_RUN_BONUS_M : 0;
+  return MAGNET_BASE_M + state.loadout.magnet * MAGNET_PER_RANK + run;
+}
+
+function maxHpOf(armorRank: number): number {
+  return BASE_HP + armorRank * 18;
+}
+
+function pushBurst(state: GameState, pos: LatLng, kind: Burst['kind'], nowMs: number): void {
+  state.bursts.push({
     id: takeId(state),
-    type,
-    pos: spawnAround(
-      state.player.pos,
-      rng,
-      ITEM_SPAWN_MIN_M,
-      ITEM_SPAWN_MAX_M,
-    ),
+    pos: { ...pos },
+    kind,
+    untilMs: nowMs + (kind === 'boss' || kind === 'evo' ? 900 : 420),
+  });
+  if (state.bursts.length > MAX_BURSTS) state.bursts.splice(0, state.bursts.length - MAX_BURSTS);
+}
+
+function pushFloat(state: GameState, pos: LatLng, text: string, nowMs: number): void {
+  state.floats.push({
+    id: takeId(state),
+    pos: { ...pos },
+    text,
+    untilMs: nowMs + 700,
+  });
+  if (state.floats.length > MAX_FLOATS) state.floats.splice(0, state.floats.length - MAX_FLOATS);
+}
+
+function juice(state: GameState, event: JuiceEvent): void {
+  state.lastJuice = event;
+  state.juiceSeq += 1;
+}
+
+function enemyStats(kind: EnemyKind, minute: number): Omit<Enemy, 'id' | 'pos'> {
+  const scale = 1 + minute * 0.18;
+  if (kind === 'boss') {
+    return {
+      kind,
+      hp: BOSS_HP * scale,
+      maxHp: BOSS_HP * scale,
+      speedMps: 2.05,
+      xp: 48,
+      radiusM: 16,
+      contact: 28,
+    };
+  }
+  if (kind === 'elite') {
+    return {
+      kind,
+      hp: ELITE_HP * scale,
+      maxHp: ELITE_HP * scale,
+      speedMps: 2.5,
+      xp: 18,
+      radiusM: 12,
+      contact: 18,
+    };
+  }
+  if (kind === 'tank') {
+    return {
+      kind,
+      hp: TANK_HP * scale,
+      maxHp: TANK_HP * scale,
+      speedMps: 1.55,
+      xp: 8,
+      radiusM: 11,
+      contact: 14,
+    };
+  }
+  if (kind === 'runner') {
+    return {
+      kind,
+      hp: RUNNER_HP * scale,
+      maxHp: RUNNER_HP * scale,
+      speedMps: 3.4,
+      xp: 4,
+      radiusM: 8,
+      contact: 8,
+    };
+  }
+  return {
+    kind,
+    hp: FODDER_HP * scale,
+    maxHp: FODDER_HP * scale,
+    speedMps: 2.35,
+    xp: 3,
+    radiusM: 8,
+    contact: 9,
   };
 }
 
-function makeLamp(state: GameState, rng: Rng, nowMs: number): Lamp {
-  return {
+function spawnEnemy(
+  state: GameState,
+  rng: Rng,
+  kind: EnemyKind,
+  distMin = SPAWN_MIN_M,
+  distMax = SPAWN_MAX_M,
+): void {
+  if (state.enemies.length >= MAX_ENEMIES) return;
+  const bearing = rng() * 360;
+  const dist = distMin + rng() * (distMax - distMin);
+  const minute = state.elapsedMs / 60_000;
+  const stats = enemyStats(kind, minute);
+  state.enemies.push({
     id: takeId(state),
-    pos: spawnAround(state.player.pos, rng, 90, 210),
-    liveUntilMs: nowMs + LAMP_LIFE_MS,
-  };
+    pos: destination(state.player.pos, bearing, dist),
+    ...stats,
+  });
 }
 
-function makeShade(state: GameState, bearing: number, extraM: number): Shade {
-  return {
-    id: takeId(state),
-    pos: destination(
-      state.player.pos,
-      bearing,
-      state.radiusM + extraM,
-    ),
-  };
+function rollKind(state: GameState, rng: Rng): EnemyKind {
+  const t = state.elapsedMs / 1000;
+  const r = rng();
+  if (t > 180 && r < 0.08) return 'tank';
+  if (t > 40 && r < 0.22) return 'runner';
+  return 'fodder';
 }
 
-export function nearestShadeMeters(state: GameState): number | null {
-  if (state.shades.length === 0) return null;
-  let best = Infinity;
-  for (const shade of state.shades) {
-    const d = haversineMeters(state.player.pos, shade.pos);
-    if (d < best) best = d;
+function spawnRate(state: GameState): number {
+  const t = state.elapsedMs / 1000;
+  return BASE_SPAWN_PER_S + t * 0.035;
+}
+
+function maybeSpecials(state: GameState, rng: Rng, dt: number): void {
+  for (const at of BOSS_AT_MS) {
+    if (state.elapsedMs >= at && state.elapsedMs < at + 200) {
+      const existing = state.enemies.some((e) => e.kind === 'boss');
+      if (!existing) spawnEnemy(state, rng, 'boss', 70, 90);
+    }
+  }
+  if (
+    state.elapsedMs > 20_000 &&
+    Math.floor(state.elapsedMs / ELITE_EVERY_MS) !==
+      Math.floor((state.elapsedMs - dt * 1000) / ELITE_EVERY_MS)
+  ) {
+    spawnEnemy(state, rng, 'elite', 55, 80);
+  }
+}
+
+function nearestEnemy(state: GameState): Enemy | null {
+  let best: Enemy | null = null;
+  let bestD = Infinity;
+  for (const e of state.enemies) {
+    const d = haversineMeters(state.player.pos, e.pos);
+    if (d < bestD && d <= PULSE_RANGE_M + 20) {
+      best = e;
+      bestD = d;
+    }
   }
   return best;
 }
 
-export function createGame(opts: CreateGameOpts): GameState {
-  const rng = opts.rng ?? Math.random;
-  const warmupMs = opts.seedMode ? WARMUP_SEED_MS : WARMUP_GPS_MS;
-  const player: Player = {
-    pos: { ...opts.origin },
-    heading: 0,
-    speedMps: 0,
-  };
-
-  const state: GameState = {
-    status: 'warmup',
-    deathReason: null,
-    seedMode: opts.seedMode,
-    warmupMs,
-    player,
-    radiusM: START_RADIUS_M,
-    shades: [],
-    items: [],
-    lamps: [],
-    flares: FLARE_START,
-    wickLockUntil: 0,
-    blazeCharge: 0,
-    elapsedMs: 0,
-    distanceM: 0,
-    lastPos: { ...opts.origin },
-    nextId: 1,
-  };
-
-  state.items.push(makeItem(state, rng, 'oil'));
-  state.items.push(makeItem(state, rng, 'oil'));
-  state.items.push(makeItem(state, rng, 'wick'));
-  state.lamps.push(makeLamp(state, rng, opts.nowMs));
-  state.lamps.push(makeLamp(state, rng, opts.nowMs));
-  state.lamps.push(makeLamp(state, rng, opts.nowMs));
-  return state;
+function firePulse(state: GameState): void {
+  const target = nearestEnemy(state);
+  const heading = target
+    ? bearingDeg(state.player.pos, target.pos)
+    : state.player.heading;
+  const rail = state.loadout.rail;
+  const extra = Math.max(0, state.loadout.pulse - 1);
+  const shots = rail ? 1 : 1 + Math.floor(extra / 2);
+  for (let i = 0; i < shots; i += 1) {
+    if (state.projectiles.length >= MAX_PROJECTILES) break;
+    const spread = rail ? 0 : (i - (shots - 1) / 2) * 12;
+    state.projectiles.push({
+      id: takeId(state),
+      pos: { ...state.player.pos },
+      heading: heading + spread,
+      speedMps: rail ? RAIL_SPEED : PULSE_SPEED,
+      lifeMs: rail ? RAIL_LIFE_MS : PULSE_LIFE_MS,
+      damage: (rail ? RAIL_DMG : PULSE_DMG) * (1 + extra * 0.18),
+      pierce: rail ? RAIL_PIERCE : 1,
+      radiusM: rail ? 7 : 4,
+      kind: rail ? 'rail' : 'pulse',
+    });
+  }
 }
 
-function nearLamp(state: GameState, nowMs: number): boolean {
-  for (const lamp of state.lamps) {
-    if (lamp.liveUntilMs <= nowMs) continue;
-    if (haversineMeters(state.player.pos, lamp.pos) <= LAMP_RANGE_M) {
-      return true;
+function fireNova(state: GameState, nowMs: number): void {
+  const superN = state.loadout.supernova;
+  const radius = superN ? SUPERNOVA_RADIUS_M : NOVA_RADIUS_M;
+  const dmg = (superN ? SUPERNOVA_DMG : NOVA_DMG) * (1 + state.loadout.nova * 0.15);
+  pushBurst(state, state.player.pos, superN ? 'evo' : 'kill', nowMs);
+  for (const e of state.enemies) {
+    if (haversineMeters(state.player.pos, e.pos) <= radius) {
+      e.hp -= dmg;
     }
   }
-  return false;
 }
 
-function feedRadius(state: GameState, dt: number, nowMs: number): void {
-  const locked = nowMs < state.wickLockUntil;
-  const lamp = nearLamp(state, nowMs);
-  if (lamp) {
-    state.radiusM = clamp(state.radiusM + LAMP_FEED * dt, DEATH_RADIUS_M, MAX_RADIUS_M);
-    return;
+function tickOrbit(state: GameState, dt: number): void {
+  if (state.loadout.orbit <= 0 && !state.loadout.halo) return;
+  const radius = state.loadout.halo
+    ? HALO_RADIUS_M
+    : ORBIT_RADIUS_M + state.loadout.orbit * 2;
+  const dps = (state.loadout.halo ? HALO_DMG : ORBIT_DMG) * (1 + state.loadout.orbit * 0.2);
+  for (const e of state.enemies) {
+    const d = haversineMeters(state.player.pos, e.pos);
+    if (d <= radius) e.hp -= dps * dt;
   }
-  if (locked) return;
-
-  const speed = state.player.speedMps;
-  if (speed >= RUN_FEED_SPEED) {
-    const extra = (speed - WALK_SPEED) * GROW_RATE * dt * 0.35;
-    state.radiusM = clamp(state.radiusM + extra, DEATH_RADIUS_M, MAX_RADIUS_M);
-    return;
-  }
-  if (speed >= WALK_SPEED) {
-    state.radiusM = clamp(state.radiusM - WALK_DECAY * dt, 0, MAX_RADIUS_M);
-    return;
-  }
-  state.radiusM = clamp(state.radiusM - STILL_DECAY * dt, 0, MAX_RADIUS_M);
 }
 
-function maybeAwaken(state: GameState, rng: Rng): void {
-  if (state.status !== 'warmup') return;
-  if (state.elapsedMs < state.warmupMs) return;
-  state.status = 'running';
-  const jitter = rng() * 40;
-  for (let i = 0; i < SHADE_START_COUNT; i += 1) {
-    state.shades.push(
-      makeShade(state, jitter + i * (360 / SHADE_START_COUNT), SHADE_EXTRA_M),
+function advanceProjectiles(state: GameState, dt: number): void {
+  const next: Projectile[] = [];
+  for (const p of state.projectiles) {
+    const life = p.lifeMs - dt * 1000;
+    if (life <= 0) continue;
+    const pos = destination(p.pos, p.heading, p.speedMps * dt);
+    next.push({ ...p, pos, lifeMs: life });
+  }
+  state.projectiles = next;
+}
+
+function hitProjectiles(state: GameState, nowMs: number): void {
+  const aliveProj: Projectile[] = [];
+  for (const p of state.projectiles) {
+    let pierce = p.pierce;
+    for (const e of state.enemies) {
+      if (e.hp <= 0) continue;
+      if (haversineMeters(p.pos, e.pos) <= p.radiusM + e.radiusM) {
+        e.hp -= p.damage;
+        pierce -= 1;
+        if (pierce <= 0) break;
+      }
+    }
+    if (pierce > 0) aliveProj.push({ ...p, pierce });
+  }
+  state.projectiles = aliveProj;
+  void nowMs;
+}
+
+function killEnemies(state: GameState, nowMs: number): void {
+  const kept: Enemy[] = [];
+  let kills = 0;
+  let elite = false;
+  let boss = false;
+  for (const e of state.enemies) {
+    if (e.hp > 0) {
+      kept.push(e);
+      continue;
+    }
+    kills += 1;
+    if (e.kind === 'elite' || e.kind === 'boss') elite = true;
+    if (e.kind === 'boss') boss = true;
+    if (state.orbs.length < MAX_ORBS) {
+      state.orbs.push({
+        id: takeId(state),
+        pos: { ...e.pos },
+        xp: e.xp,
+      });
+    }
+    pushBurst(
+      state,
+      e.pos,
+      e.kind === 'boss' ? 'boss' : e.kind === 'elite' ? 'elite' : 'kill',
+      nowMs,
     );
-  }
-}
-
-function maybeExtraShade(state: GameState): void {
-  if (state.status !== 'running') return;
-  if (state.shades.length >= SHADE_MAX) return;
-  const afterWarmup = state.elapsedMs - state.warmupMs;
-  const expected =
-    SHADE_START_COUNT + Math.floor(afterWarmup / EXTRA_SHADE_EVERY_MS);
-  if (state.shades.length < expected) {
-    const bearing = (state.shades.length * 137.5) % 360;
-    state.shades.push(makeShade(state, bearing, SHADE_EXTRA_M + 20));
-  }
-}
-
-function moveShades(state: GameState, dt: number): void {
-  if (state.status !== 'running') return;
-  const step = SHADE_SPEED_MPS * dt;
-  state.shades = state.shades.map((shade) => {
-    const d = haversineMeters(shade.pos, state.player.pos);
-    if (d <= 0.5) return shade;
-    const pos = destination(
-      shade.pos,
-      bearingDeg(shade.pos, state.player.pos),
-      Math.min(step, d),
-    );
-    return { ...shade, pos };
-  });
-}
-
-function resolveShadeCombat(state: GameState): void {
-  if (state.status !== 'running') return;
-
-  for (const shade of state.shades) {
-    const d = haversineMeters(state.player.pos, shade.pos);
-    if (d <= CATCH_M && state.radiusM <= CATCH_LIGHT_M) {
-      state.status = 'dead';
-      state.deathReason = 'shade';
-      return;
+    if (e.kind !== 'fodder') {
+      pushFloat(state, e.pos, e.kind === 'boss' ? 'BOSS DOWN' : 'ELITE', nowMs);
     }
   }
-
-  const burnAt = state.radiusM * SHADE_BURN_FACTOR;
-  state.shades = state.shades.map((shade) => {
-    const d = haversineMeters(state.player.pos, shade.pos);
-    if (d < burnAt) {
-      const out = destination(
-        state.player.pos,
-        bearingDeg(state.player.pos, shade.pos),
-        state.radiusM + SHADE_PUSH_EXTRA_M,
-      );
-      return { ...shade, pos: out };
-    }
-    return shade;
-  });
+  state.enemies = kept;
+  if (kills <= 0) return;
+  state.kills += kills;
+  state.combo += kills;
+  state.comboUntil = nowMs + COMBO_WINDOW_MS;
+  state.bestCombo = Math.max(state.bestCombo, state.combo);
+  if (kills >= 2) pushFloat(state, state.player.pos, `x${state.combo}`, nowMs);
+  juice(state, boss ? { type: 'boss' } : { type: 'kill', combo: state.combo, elite });
 }
 
-function pickUp(state: GameState, rng: Rng, nowMs: number): void {
-  const kept: WorldItem[] = [];
-  let oil = 0;
-  let wick = 0;
-  for (const item of state.items) {
-    if (haversineMeters(state.player.pos, item.pos) <= PICKUP_M) {
-      if (item.type === 'oil') oil += 1;
-      else wick += 1;
+function moveEnemies(state: GameState, dt: number): void {
+  const stillSlow = state.player.speedMps < WALK_SPEED ? 1.35 : 1;
+  const next: Enemy[] = [];
+  for (const e of state.enemies) {
+    const d = haversineMeters(e.pos, state.player.pos);
+    if (d > DESPAWN_M) continue;
+    const step = e.speedMps * stillSlow * dt;
+    next.push({ ...e, pos: moveTowards(e.pos, state.player.pos, step) });
+  }
+  state.enemies = next;
+}
+
+function contactDamage(state: GameState, nowMs: number): void {
+  if (nowMs < state.iFrameUntil) return;
+  let hit = 0;
+  for (const e of state.enemies) {
+    if (haversineMeters(state.player.pos, e.pos) <= CONTACT_M + e.radiusM * 0.15) {
+      hit += e.contact;
+    }
+  }
+  if (hit <= 0) return;
+  const dmg = hit * armorMul(state);
+  state.hp = Math.max(0, state.hp - dmg);
+  state.iFrameUntil = nowMs + HIT_IFRAME_MS;
+  juice(state, { type: 'hit' });
+  if (state.hp <= 0) state.status = 'dead';
+}
+
+function collectOrbs(state: GameState, dt: number): void {
+  const mag = magnetM(state);
+  const kept: Orb[] = [];
+  let gained = 0;
+  for (const orb of state.orbs) {
+    const d = haversineMeters(state.player.pos, orb.pos);
+    if (d <= 6) {
+      gained += orb.xp;
+      continue;
+    }
+    if (d <= mag) {
+      const pos = moveTowards(orb.pos, state.player.pos, ORB_SPEED * dt);
+      kept.push({ ...orb, pos });
     } else {
-      kept.push(item);
+      kept.push(orb);
     }
   }
-  if (oil > 0) {
-    state.radiusM = clamp(state.radiusM + OIL_BOOST_M * oil, 0, MAX_RADIUS_M);
+  state.orbs = kept;
+  if (gained > 0) {
+    state.xp += gained * xpMul(state);
   }
-  if (wick > 0) {
-    state.wickLockUntil = nowMs + WICK_LOCK_MS * wick;
-  }
-  while (kept.filter((i) => i.type === 'oil').length < 2) {
-    kept.push(makeItem(state, rng, 'oil'));
-  }
-  while (kept.filter((i) => i.type === 'wick').length < 1) {
-    kept.push(makeItem(state, rng, 'wick'));
-  }
-  state.items = kept;
 }
 
-function refreshLamps(state: GameState, rng: Rng, nowMs: number): void {
-  const live = state.lamps.filter((lamp) => lamp.liveUntilMs > nowMs);
-  while (live.length < 3) {
-    live.push(makeLamp(state, rng, nowMs));
+function maybeLevel(state: GameState, rng: Rng, nowMs: number): void {
+  if (state.status !== 'running') return;
+  if (state.xp < state.xpToLevel) return;
+  while (state.xp >= state.xpToLevel) {
+    state.xp -= state.xpToLevel;
+    state.level += 1;
+    state.xpToLevel = Math.round(XP_LEVEL_BASE * XP_LEVEL_GROWTH ** (state.level - 1));
   }
-  state.lamps = live;
+  state.cards = rollCards(state.loadout, rng);
+  if (state.cards.length === 0) return;
+  state.status = 'levelup';
+  pushBurst(state, state.player.pos, 'level', nowMs);
+  juice(state, { type: 'level' });
+}
+
+function expireFx(state: GameState, nowMs: number): void {
+  state.bursts = state.bursts.filter((b) => b.untilMs > nowMs);
+  state.floats = state.floats.filter((f) => f.untilMs > nowMs);
 }
 
 function advanceTravel(state: GameState): void {
   const moved = haversineMeters(state.lastPos, state.player.pos);
-  if (moved >= 0.12 && moved <= GPS_JUMP_M) {
-    state.distanceM += moved;
-    state.blazeCharge = clamp(
-      state.blazeCharge + moved / BLAZE_DISTANCE_M,
-      0,
-      1,
-    );
-  }
+  if (moved >= 0.12 && moved <= GPS_JUMP_M) state.distanceM += moved;
   state.lastPos = { ...state.player.pos };
-  const speed = clamp(state.player.speedMps, 0, SPEED_CAP_MPS);
-  state.player = { ...state.player, speedMps: speed };
+  state.player = {
+    ...state.player,
+    speedMps: clamp(state.player.speedMps, 0, SPEED_CAP_MPS),
+  };
 }
 
-export function tick(
-  state: GameState,
-  input: TickInput,
-  rng: Rng = Math.random,
-): GameState {
-  if (state.status === 'dead') return state;
+export function createGame(opts: {
+  origin: LatLng;
+  nowMs: number;
+  seedMode: boolean;
+  rng?: Rng;
+}): GameState {
+  const rng = opts.rng ?? Math.random;
+  const origin = { ...opts.origin };
+  const state: GameState = {
+    status: 'running',
+    seedMode: opts.seedMode,
+    player: { pos: origin, heading: 0, speedMps: 0 },
+    hp: BASE_HP,
+    maxHp: BASE_HP,
+    iFrameUntil: opts.nowMs + 1500,
+    elapsedMs: 0,
+    distanceM: 0,
+    lastPos: origin,
+    xp: 0,
+    xpToLevel: XP_LEVEL_BASE,
+    level: 1,
+    kills: 0,
+    combo: 0,
+    comboUntil: 0,
+    bestCombo: 0,
+    loadout: { ...EMPTY_LOADOUT },
+    enemies: [],
+    projectiles: [],
+    orbs: [],
+    bursts: [],
+    floats: [],
+    cards: [],
+    pulseCd: 0.2,
+    novaCd: 1.2,
+    nextId: 1,
+    spawnAcc: 0,
+    lastJuice: null,
+    juiceSeq: 0,
+  };
+  for (let i = 0; i < 8; i += 1) spawnEnemy(state, rng, 'fodder', 28, 55);
+  return state;
+}
+
+export function tick(state: GameState, input: TickInput, rng: Rng = Math.random): GameState {
+  if (state.status === 'dead' || state.status === 'won' || state.status === 'levelup') {
+    return state;
+  }
   const next: GameState = {
     ...state,
     player: { ...input.player },
-    shades: state.shades.map((s) => ({ ...s, pos: { ...s.pos } })),
-    items: state.items.map((i) => ({ ...i, pos: { ...i.pos } })),
-    lamps: state.lamps.map((l) => ({ ...l })),
+    loadout: { ...state.loadout },
+    enemies: state.enemies.map((e) => ({ ...e, pos: { ...e.pos } })),
+    projectiles: state.projectiles.map((p) => ({ ...p, pos: { ...p.pos } })),
+    orbs: state.orbs.map((o) => ({ ...o, pos: { ...o.pos } })),
+    bursts: [...state.bursts],
+    floats: [...state.floats],
+    cards: [...state.cards],
     lastPos: { ...state.lastPos },
+    lastJuice: null,
   };
   const dt = clamp(input.dt, 0, MAX_DT);
   next.elapsedMs += dt * 1000;
-  advanceTravel(next);
-  feedRadius(next, dt, input.nowMs);
-  pickUp(next, rng, input.nowMs);
-  refreshLamps(next, rng, input.nowMs);
-  maybeAwaken(next, rng);
-  maybeExtraShade(next);
-  moveShades(next, dt);
-  resolveShadeCombat(next);
-  if (next.radiusM <= DEATH_RADIUS_M && next.status !== 'dead') {
-    next.status = 'dead';
-    next.deathReason = 'ember';
+  if (next.elapsedMs >= RUN_MS) {
+    next.status = 'won';
+    juice(next, { type: 'win' });
+    return next;
   }
+  advanceTravel(next);
+  if (input.nowMs > next.comboUntil) next.combo = 0;
+
+  next.spawnAcc += spawnRate(next) * dt;
+  while (next.spawnAcc >= 1) {
+    next.spawnAcc -= 1;
+    spawnEnemy(next, rng, rollKind(next, rng));
+  }
+  maybeSpecials(next, rng, dt);
+
+  const rate = fireRate(next);
+  next.pulseCd -= dt * rate;
+  if (next.pulseCd <= 0) {
+    firePulse(next);
+    next.pulseCd = next.loadout.rail ? RAIL_CD : PULSE_CD;
+  }
+  if (next.loadout.nova > 0 || next.loadout.supernova) {
+    next.novaCd -= dt * rate;
+    if (next.novaCd <= 0) {
+      fireNova(next, input.nowMs);
+      next.novaCd = NOVA_CD / (1 + next.loadout.nova * 0.12);
+    }
+  }
+
+  advanceProjectiles(next, dt);
+  hitProjectiles(next, input.nowMs);
+  tickOrbit(next, dt);
+  killEnemies(next, input.nowMs);
+  moveEnemies(next, dt);
+  contactDamage(next, input.nowMs);
+  collectOrbs(next, dt);
+  maybeLevel(next, rng, input.nowMs);
+  expireFx(next, input.nowMs);
   return next;
 }
 
-export function throwFlare(state: GameState, shadeId: number): GameState {
-  if (state.status === 'dead') return state;
-  if (state.flares <= 0) return state;
-  const shade = state.shades.find((s) => s.id === shadeId);
-  if (!shade) return state;
-  const pos = destination(
-    state.player.pos,
-    bearingDeg(state.player.pos, shade.pos),
-    FLARE_KNOCKBACK_M + state.radiusM * 0.25,
-  );
-  return {
+export function pickUpgrade(state: GameState, id: UpgradeId): GameState {
+  if (state.status !== 'levelup') return state;
+  const loadout = applyUpgrade(state.loadout, id);
+  const evolved =
+    (id === 'pulse' && loadout.rail && !state.loadout.rail) ||
+    (id === 'orbit' && loadout.halo && !state.loadout.halo) ||
+    (id === 'nova' && loadout.supernova && !state.loadout.supernova);
+  const maxHp = maxHpOf(loadout.armor);
+  const hp = state.hp + (maxHp - state.maxHp);
+  const next: GameState = {
     ...state,
-    flares: state.flares - 1,
-    radiusM: clamp(state.radiusM + FLARE_LIGHT_M, 0, MAX_RADIUS_M),
-    shades: state.shades.map((s) => (s.id === shadeId ? { ...s, pos } : s)),
+    status: 'running',
+    loadout,
+    cards: [],
+    maxHp,
+    hp: Math.min(maxHp, hp),
+    lastJuice: evolved
+      ? {
+          type: 'evo',
+          weapon: loadout.rail && !state.loadout.rail
+            ? 'rail'
+            : loadout.halo && !state.loadout.halo
+              ? 'halo'
+              : 'supernova',
+        }
+      : { type: 'level' },
+    juiceSeq: state.juiceSeq + 1,
   };
-}
-
-export function igniteBlaze(state: GameState): GameState {
-  if (state.status === 'dead') return state;
-  if (state.blazeCharge < 1) return state;
-  const shades = state.shades.map((shade) => ({
-    ...shade,
-    pos: destination(
-      state.player.pos,
-      bearingDeg(state.player.pos, shade.pos),
-      BLAZE_KNOCKBACK_M + state.radiusM,
-    ),
-  }));
-  return {
-    ...state,
-    blazeCharge: 0,
-    radiusM: BLAZE_RADIUS_M,
-    shades,
-  };
+  return next;
 }

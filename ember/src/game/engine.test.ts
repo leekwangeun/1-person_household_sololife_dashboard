@@ -1,241 +1,148 @@
 import assert from 'node:assert/strict';
-import {
-  CATCH_LIGHT_M,
-  DEATH_RADIUS_M,
-  FLARE_START,
-  MAX_RADIUS_M,
-  START_RADIUS_M,
-  WARMUP_SEED_MS,
-} from './config';
-import { createGame, igniteBlaze, nearestShadeMeters, throwFlare, tick } from './engine';
-import { bearingDeg, destination, haversineMeters } from './geo';
+import { BASE_HP, PULSE_RANGE_M, RUN_MS, XP_LEVEL_BASE } from './config';
+import { createGame, pickUpgrade, tick } from './engine';
+import { destination, haversineMeters } from './geo';
 import type { GameState, Player } from './types';
 
 const origin = { lat: 37.5665, lng: 126.978 };
-const rng = () => 0.42;
+let seq = 0;
+const rng = () => {
+  seq += 1;
+  return (seq % 10) / 10;
+};
 
-function playerAt(
-  state: GameState,
-  pos = state.player.pos,
-  speedMps = 0,
-  heading = 0,
-): Player {
-  return { pos: { ...pos }, heading, speedMps };
+function playerOf(state: GameState, extra: Partial<Player> = {}): Player {
+  return { pos: { ...state.player.pos }, heading: 0, speedMps: 3.4, ...extra };
 }
 
-function step(
-  state: GameState,
-  opts: { seconds: number; speedMps?: number; nowMs?: number; pos?: { lat: number; lng: number } },
-): GameState {
+function step(state: GameState, seconds: number, speed = 3.4): GameState {
   let next = state;
-  const dt = 0.1;
-  const steps = Math.round(opts.seconds / dt);
-  for (let i = 0; i < steps; i += 1) {
-    const nowMs = (opts.nowMs ?? 0) + (i + 1) * 100;
-    const pos = opts.pos ?? next.player.pos;
-    next = tick(
-      next,
-      {
-        nowMs,
-        dt,
-        player: playerAt(next, pos, opts.speedMps ?? 0),
-      },
-      rng,
-    );
+  const dt = 0.05;
+  const n = Math.round(seconds / dt);
+  for (let i = 0; i < n; i += 1) {
+    if (next.status !== 'running') break;
+    const nowMs = (i + 1) * 50;
+    const pos = destination(next.player.pos, 0, speed * dt);
+    next = tick(next, { nowMs, dt, player: playerOf(next, { pos, speedMps: speed, heading: 0 }) }, rng);
   }
   return next;
 }
 
-// 위도 1도는 약 111.2km
 {
   const a = { lat: 37, lng: 127 };
   const b = { lat: 38, lng: 127 };
-  const d = haversineMeters(a, b);
-  assert.ok(Math.abs(d - 111_195) < 200, `haversine lat degree, got ${d}`);
-}
-
-{
-  const start = { lat: 37.5, lng: 127 };
-  const east = destination(start, 90, 1000);
-  const d = haversineMeters(start, east);
-  assert.ok(Math.abs(d - 1000) < 3, `destination 1km east, got ${d}`);
-  const brg = bearingDeg(start, east);
-  assert.ok(Math.abs(brg - 90) < 1, `bearing east, got ${brg}`);
+  assert.ok(Math.abs(haversineMeters(a, b) - 111_195) < 200);
 }
 
 {
   const game = createGame({ origin, nowMs: 0, seedMode: true, rng });
-  assert.equal(game.status, 'warmup');
-  assert.equal(game.flares, FLARE_START);
-  assert.equal(game.radiusM, START_RADIUS_M);
-  assert.equal(game.shades.length, 0);
-  assert.equal(game.warmupMs, WARMUP_SEED_MS);
-  assert.ok(game.items.length >= 3);
-  assert.ok(game.lamps.length >= 3);
+  assert.equal(game.status, 'running');
+  assert.equal(game.hp, BASE_HP);
+  assert.equal(game.loadout.pulse, 1);
+  assert.ok(game.enemies.length >= 8);
 }
 
 {
+  seq = 0;
   const game = createGame({ origin, nowMs: 0, seedMode: true, rng });
-  const still = step(game, { seconds: 4, speedMps: 0 });
-  assert.ok(still.radiusM < game.radiusM - 20, 'standing still starves the ember');
+  const after = step(game, 4, 3.4);
+  assert.ok(after.kills > 0, `expected kills, got ${after.kills}`);
+  assert.ok(after.projectiles.length > 0 || after.kills > 0);
+  assert.ok(after.combo >= 1);
 }
 
 {
-  const game = createGame({ origin, nowMs: 0, seedMode: true, rng });
-  const still = step(game, { seconds: 3, speedMps: 0 });
-  const run = step(still, { seconds: 6, speedMps: 3.4 });
-  assert.ok(run.radiusM > still.radiusM, 'running feeds the ember');
+  seq = 0;
+  let game = createGame({ origin, nowMs: 0, seedMode: true, rng });
+  game = { ...game, xp: XP_LEVEL_BASE, xpToLevel: XP_LEVEL_BASE, enemies: [], orbs: [] };
+  game = tick(
+    game,
+    { nowMs: 100, dt: 0.05, player: playerOf(game) },
+    rng,
+  );
+  assert.equal(game.status, 'levelup');
+  assert.equal(game.cards.length, 3);
+  const id = game.cards[0].id;
+  const picked = pickUpgrade(game, id);
+  assert.equal(picked.status, 'running');
+  assert.ok(picked.loadout[id] >= 1);
 }
 
 {
-  const game = createGame({ origin, nowMs: 0, seedMode: true, rng });
-  game.wickLockUntil = 20_000;
-  const locked = step(game, { seconds: 3, speedMps: 0, nowMs: 0 });
-  assert.equal(locked.radiusM, START_RADIUS_M, 'wick lock freezes decay');
-}
-
-{
-  const game = createGame({ origin, nowMs: 0, seedMode: true, rng });
-  const after = step(game, { seconds: 13, speedMps: 3.2 });
-  assert.equal(after.status, 'running');
-  assert.equal(after.shades.length, 4);
-}
-
-{
+  seq = 0;
   let game = createGame({ origin, nowMs: 0, seedMode: true, rng });
   game = {
     ...game,
-    status: 'running',
-    elapsedMs: game.warmupMs,
-    radiusM: CATCH_LIGHT_M - 2,
-    shades: [
+    loadout: { ...game.loadout, pulse: 2 },
+    status: 'levelup',
+    cards: [{ id: 'pulse', title: 'PULSE', body: '', tag: 'WEAPON' }],
+  };
+  const evo = pickUpgrade(game, 'pulse');
+  assert.equal(evo.loadout.pulse, 3);
+  assert.equal(evo.loadout.rail, true);
+  assert.equal(evo.lastJuice?.type, 'evo');
+}
+
+{
+  seq = 0;
+  let game = createGame({ origin, nowMs: 0, seedMode: true, rng });
+  game = {
+    ...game,
+    elapsedMs: RUN_MS - 40,
+    enemies: [],
+  };
+  const won = tick(game, { nowMs: 100, dt: 0.08, player: playerOf(game) }, rng);
+  assert.equal(won.status, 'won');
+}
+
+{
+  seq = 0;
+  let game = createGame({ origin, nowMs: 0, seedMode: true, rng });
+  const foePos = destination(origin, 90, 8);
+  game = {
+    ...game,
+    iFrameUntil: 0,
+    enemies: [
       {
         id: 99,
-        pos: destination(origin, 0, 8),
+        kind: 'tank',
+        pos: foePos,
+        hp: 40,
+        maxHp: 40,
+        speedMps: 0,
+        xp: 5,
+        radiusM: 10,
+        contact: 80,
       },
     ],
   };
-  const dead = tick(
-    game,
-    { nowMs: 1_000, dt: 0.1, player: playerAt(game, origin, 0) },
-    rng,
-  );
-  assert.equal(dead.status, 'dead');
-  assert.equal(dead.deathReason, 'shade');
+  const hit = tick(game, { nowMs: 50, dt: 0.05, player: playerOf(game, { speedMps: 0 }) }, rng);
+  assert.ok(hit.hp < BASE_HP, 'contact should damage');
 }
 
 {
+  seq = 0;
   let game = createGame({ origin, nowMs: 0, seedMode: true, rng });
-  game = { ...game, radiusM: DEATH_RADIUS_M + 1 };
-  const dead = step(game, { seconds: 2, speedMps: 0 });
-  assert.equal(dead.status, 'dead');
-  assert.equal(dead.deathReason, 'ember');
-}
-
-{
-  let game = createGame({ origin, nowMs: 0, seedMode: true, rng });
-  const shadePos = destination(origin, 45, 60);
+  const near = destination(origin, 0, PULSE_RANGE_M - 10);
   game = {
     ...game,
-    status: 'running',
-    shades: [{ id: 7, pos: shadePos }],
-    flares: 3,
+    enemies: [
+      {
+        id: 1,
+        kind: 'fodder',
+        pos: near,
+        hp: 8,
+        maxHp: 8,
+        speedMps: 0,
+        xp: 3,
+        radiusM: 8,
+        contact: 4,
+      },
+    ],
+    pulseCd: 0,
   };
-  const before = haversineMeters(origin, shadePos);
-  const after = throwFlare(game, 7);
-  const d = haversineMeters(origin, after.shades[0].pos);
-  assert.equal(after.flares, 2);
-  assert.ok(d > before, 'flare knocks shade outward');
-  assert.ok(after.radiusM > game.radiusM);
+  const fired = tick(game, { nowMs: 20, dt: 0.05, player: playerOf(game) }, rng);
+  assert.ok(fired.projectiles.length >= 1, 'pulse should fire');
 }
 
-{
-  let game = createGame({ origin, nowMs: 0, seedMode: true, rng });
-  game = {
-    ...game,
-    blazeCharge: 1,
-    radiusM: 40,
-    status: 'running',
-    shades: [{ id: 1, pos: destination(origin, 10, 40) }],
-  };
-  const blazed = igniteBlaze(game);
-  assert.equal(blazed.blazeCharge, 0);
-  assert.equal(blazed.radiusM, 155);
-  assert.ok(haversineMeters(origin, blazed.shades[0].pos) > 100);
-}
-
-{
-  let game = createGame({ origin, nowMs: 0, seedMode: true, rng });
-  const oil = game.items.find((i) => i.type === 'oil');
-  assert.ok(oil);
-  game = { ...game, items: [oil], lamps: [] };
-  const picked = tick(
-    game,
-    {
-      nowMs: 10,
-      dt: 0.1,
-      player: playerAt(game, oil.pos, 1),
-    },
-    rng,
-  );
-  assert.ok(picked.radiusM >= Math.min(MAX_RADIUS_M, START_RADIUS_M + 20));
-}
-
-{
-  const game = createGame({ origin, nowMs: 0, seedMode: true, rng });
-  const moved = destination(origin, 0, 12);
-  const next = tick(
-    game,
-    {
-      nowMs: 100,
-      dt: 0.1,
-      player: { pos: moved, heading: 0, speedMps: 3 },
-    },
-    rng,
-  );
-  assert.ok(next.distanceM > 10 && next.distanceM < 14);
-  assert.ok(next.blazeCharge > 0);
-  assert.equal(nearestShadeMeters(next), null);
-}
-
-{
-  let game = createGame({ origin, nowMs: 0, seedMode: true, rng });
-  let pos = origin;
-  let now = 0;
-  for (let i = 0; i < 180; i += 1) {
-    now += 100;
-    pos = destination(pos, 0, 3.4 * 0.1);
-    game = tick(
-      game,
-      { nowMs: now, dt: 0.1, player: { pos, heading: 0, speedMps: 3.4 } },
-      rng,
-    );
-  }
-  assert.equal(game.status, 'running', 'warmup then chase');
-  assert.ok(game.shades.length >= 4);
-  assert.ok(game.distanceM > 50);
-  const charged = game.blazeCharge;
-  assert.ok(charged > 0);
-
-  const firstShade = game.shades[0];
-  assert.ok(firstShade);
-  game = throwFlare(game, firstShade.id);
-  assert.equal(game.flares, FLARE_START - 1);
-
-  if (game.blazeCharge >= 1) {
-    game = igniteBlaze(game);
-    assert.equal(game.blazeCharge, 0);
-  }
-
-  for (let i = 0; i < 250 && game.status !== 'dead'; i += 1) {
-    now += 100;
-    game = tick(
-      game,
-      { nowMs: now, dt: 0.1, player: { pos, heading: 0, speedMps: 0 } },
-      rng,
-    );
-  }
-  assert.equal(game.status, 'dead', 'standing still extinguishes the run');
-}
-
-console.log('ember engine tests passed');
+console.log('pulse run tests passed');

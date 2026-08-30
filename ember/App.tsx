@@ -4,33 +4,29 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { TitleScreen } from './src/screens/TitleScreen';
 import { PlayScreen } from './src/screens/PlayScreen';
 import { ResultScreen } from './src/screens/ResultScreen';
-import { formatClock, formatDistance } from './src/game/format';
-import type { DeathReason, GameState } from './src/game/types';
+import { formatClock, formatKills } from './src/game/format';
+import type { GameState } from './src/game/types';
 
 type Screen = 'title' | 'play' | 'result';
 
-const BEST_TIME = 'ember.bestTimeMs';
-const BEST_DIST = 'ember.bestDistanceM';
+const BEST_KILLS = 'pulse.bestKills';
+const BEST_TIME = 'pulse.bestTimeMs';
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('title');
   const [seedMode, setSeedMode] = useState(false);
   const [runKey, setRunKey] = useState(0);
-  const [result, setResult] = useState<{
-    timeMs: number;
-    distanceM: number;
-    reason: DeathReason | null;
-  } | null>(null);
+  const [result, setResult] = useState<GameState | null>(null);
+  const [bestKills, setBestKills] = useState<string | null>(null);
   const [bestTime, setBestTime] = useState<string | null>(null);
-  const [bestDistance, setBestDistance] = useState<string | null>(null);
 
   const loadBest = useCallback(async () => {
-    const [t, d] = await Promise.all([
+    const [k, t] = await Promise.all([
+      AsyncStorage.getItem(BEST_KILLS),
       AsyncStorage.getItem(BEST_TIME),
-      AsyncStorage.getItem(BEST_DIST),
     ]);
+    if (k) setBestKills(formatKills(Number(k)));
     if (t) setBestTime(formatClock(Number(t)));
-    if (d) setBestDistance(formatDistance(Number(d)));
   }, []);
 
   useEffect(() => {
@@ -39,22 +35,16 @@ export default function App() {
 
   const onEnded = useCallback(
     async (state: GameState) => {
-      setResult({
-        timeMs: state.elapsedMs,
-        distanceM: state.distanceM,
-        reason: state.deathReason,
-      });
-      const [t, d] = await Promise.all([
+      setResult(state);
+      const [k, t] = await Promise.all([
+        AsyncStorage.getItem(BEST_KILLS),
         AsyncStorage.getItem(BEST_TIME),
-        AsyncStorage.getItem(BEST_DIST),
       ]);
-      const bestT = t ? Number(t) : 0;
-      const bestD = d ? Number(d) : 0;
-      if (state.elapsedMs > bestT) {
-        await AsyncStorage.setItem(BEST_TIME, String(state.elapsedMs));
+      if (state.kills > Number(k ?? 0)) {
+        await AsyncStorage.setItem(BEST_KILLS, String(state.kills));
       }
-      if (state.distanceM > bestD) {
-        await AsyncStorage.setItem(BEST_DIST, String(state.distanceM));
+      if (state.elapsedMs > Number(t ?? 0)) {
+        await AsyncStorage.setItem(BEST_TIME, String(state.elapsedMs));
       }
       await loadBest();
       setScreen('result');
@@ -70,11 +60,11 @@ export default function App() {
           seedMode={seedMode}
           onToggleSeed={() => setSeedMode((v) => !v)}
           onStart={() => {
-            setRunKey((k) => k + 1);
+            setRunKey((n) => n + 1);
             setScreen('play');
           }}
+          bestKills={bestKills}
           bestTime={bestTime}
-          bestDistance={bestDistance}
         />
       ) : null}
       {screen === 'play' ? (
@@ -82,11 +72,14 @@ export default function App() {
       ) : null}
       {screen === 'result' && result ? (
         <ResultScreen
-          timeMs={result.timeMs}
+          won={result.status === 'won'}
+          timeMs={result.elapsedMs}
           distanceM={result.distanceM}
-          reason={result.reason}
+          kills={result.kills}
+          level={result.level}
+          bestCombo={result.bestCombo}
           onAgain={() => {
-            setRunKey((k) => k + 1);
+            setRunKey((n) => n + 1);
             setScreen('play');
           }}
           onTitle={() => setScreen('title')}
