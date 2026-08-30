@@ -1,0 +1,16 @@
+export const colors = {
+  bg: '#07080C',
+  bgRaised: 'rgba(12, 14, 20, 0.82)',
+  ink: '#F4EFE4',
+  muted: '#8A8378',
+  amber: '#F5B942',
+  amberDeep: '#C4841D',
+  glow: 'rgba(245, 185, 66, 0.22)',
+  danger: '#E85D4C',
+  teal: '#3EE0A0',
+  shade: '#6B4CFF',
+  lamp: '#FFE08A',
+  oil: '#F0A020',
+  wick: '#7EC8FF',
+  track: 'rgba(255,255,255,0.12)',
+};

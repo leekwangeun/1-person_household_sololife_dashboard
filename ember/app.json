@@ -1,0 +1,39 @@
+{
+  "expo": {
+    "name": "불씨",
+    "slug": "ember",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "scheme": "ember",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.ember.run",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "불씨는 실제 위치를 지도에 올리고, 달린 속도로 빛을 키우기 위해 위치가 필요합니다."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#07080C",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "permissions": ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "불씨는 실제 위치를 지도에 올리고, 달린 속도로 빛을 키우기 위해 위치가 필요합니다."
+        }
+      ]
+    ]
+  }
+}
