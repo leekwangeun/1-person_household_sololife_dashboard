@@ -10,6 +10,7 @@
 [![Folium](https://img.shields.io/badge/Folium-Leaflet-77B829?logo=leaflet&logoColor=white)](#)
 
 🔗 **라이브 데모:** https://altteulsaltteul.streamlit.app/
+
 📑 **최종 발표자료(PDF):** [docs/submission/서울혼삶지도_발표자료_알뜰살뜰.pdf](docs/submission/서울혼삶지도_발표자료_알뜰살뜰.pdf)
 
 ---
